@@ -1,0 +1,150 @@
+# สร้างเกมเวอร์ชัน Godot เป็นเว็บ แล้ว (ถ้าตั้งค่า Pages เป็น "GitHub Actions" ไว้) ขึ้นเว็บให้อัตโนมัติ
+# - ทุก pull request / push: export + ทดสอบ แล้วแนบไฟล์เว็บไว้ให้ดาวน์โหลด
+# - push เข้า main: ขึ้น GitHub Pages เฉพาะเมื่อ Settings > Pages > Source = "GitHub Actions"
+#   (ถ้ายังเป็น "Deploy from a branch" เว็บเดิมจะไม่ถูกแตะ)
+name: Godot web build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: godot-web-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-bin
+          key: godot-${{ env.GODOT_VERSION }}-web-v1
+
+      - name: Download Godot + web export templates
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          V="$GODOT_VERSION"
+          BASE="https://github.com/godotengine/godot/releases/download/${V}-stable"
+          mkdir -p ~/godot-bin/templates && cd ~/godot-bin
+          curl -fsSL -o godot.zip "$BASE/Godot_v${V}-stable_linux.x86_64.zip"
+          unzip -q godot.zip && mv "Godot_v${V}-stable_linux.x86_64" godot && rm godot.zip
+          curl -fsSL -o tpl.tpz "$BASE/Godot_v${V}-stable_export_templates.tpz"
+          unzip -q -j tpl.tpz 'templates/web_*' 'templates/version.txt' -d templates
+          rm tpl.tpz
+          ls -la templates
+
+      - name: Install Godot
+        run: |
+          T="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$T" && cp ~/godot-bin/templates/* "$T/"
+          echo "$HOME/godot-bin" >> "$GITHUB_PATH"
+
+      - name: Import project
+        run: godot --headless --path godot --import 2>&1 | tee import.log
+
+      - name: Smoke test (play level 1 without a screen)
+        run: |
+          set -o pipefail
+          timeout 240 godot --headless --path godot --script res://tests/smoke_test.gd 2>&1 | tee smoke.log
+          if grep -qE "SCRIPT ERROR|Parse Error|Failed to load script|Invalid call|Invalid access|Invalid assignment" smoke.log import.log; then
+            echo "::error::Script errors found (see log above)"; exit 1
+          fi
+          grep -q "SMOKE OK" smoke.log
+
+      - name: Export for the web
+        run: |
+          set -o pipefail
+          mkdir -p godot/build/web
+          godot --headless --path godot --export-release "Web" build/web/index.html 2>&1 | tee export.log
+          test -f godot/build/web/index.pck
+
+      - name: Put the site together (Godot version + old version at /classic/)
+        run: |
+          mkdir -p site/classic
+          cp -r godot/build/web/. site/
+          cp index.html site/classic/index.html
+          touch site/.nojekyll
+          ls -la site
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: makham-web
+          path: site
+
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: site
+
+  screenshots:
+    # ภาพหน้าจอตัวอย่าง (ไม่บังคับผ่าน)
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/godot-bin
+          key: godot-${{ env.GODOT_VERSION }}-web-v1
+      - name: Take screenshots
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 >/dev/null
+          export PATH="$HOME/godot-bin:$PATH"
+          godot --headless --path godot --import >/dev/null 2>&1 || true
+          mkdir -p shots
+          xvfb-run -a -s "-screen 0 1600x1000x24" godot --path godot --rendering-driver opengl3 --resolution 1280x720 --script res://tests/screenshots.gd -- "$PWD/shots" wide 2>&1 | tail -40
+          xvfb-run -a -s "-screen 0 1600x1000x24" godot --path godot --rendering-driver opengl3 --resolution 420x860 --script res://tests/screenshots.gd -- "$PWD/shots" phone 2>&1 | tail -20
+          ls -la shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots
+
+  pages-check:
+    # ขึ้นเว็บเฉพาะเมื่อ Pages ตั้งเป็น "GitHub Actions" แล้ว
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: read
+    outputs:
+      build_type: ${{ steps.check.outputs.build_type }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          t=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type 2>/dev/null || echo none)
+          echo "build_type=$t" >> "$GITHUB_OUTPUT"
+          if [ "$t" != "workflow" ]; then
+            echo "::notice::GitHub Pages source is '$t', not 'GitHub Actions', so the live site was left as it is."
+          fi
+
+  deploy:
+    needs: pages-check
+    if: needs.pages-check.outputs.build_type == 'workflow'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
