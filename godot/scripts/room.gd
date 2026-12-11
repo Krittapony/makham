@@ -29,11 +29,11 @@ func _ready() -> void:
 	for f in [[0, 0.85, 2.4, 0.12], [0, -0.85, 2.4, 0.12], [-1.14, 0, 0.12, 1.82], [1.14, 0, 0.12, 1.82], [0, 0, 0.07, 1.6], [0, 0, 2.2, 0.07]]:
 		MK.add(win, MK.box(f[2], f[3], 0.1), white, {"x": f[0], "y": f[1], "z": 0.05})
 	MK.add(win, MK.box(2.6, 0.08, 0.3), white, {"y": -0.92, "z": 0.13})
-	var curtain := MK.mat(0xff9fbe, 1.0)
+	var curtain := MK.mat(0xffa866, 1.0)
 	for s in [-1, 1]:
 		for k in 4:
 			MK.add(win, MK.cyl(0.09, 0.12, 2.3, 16), curtain, {"x": s * (1.35 + k * 0.13), "y": -0.05, "z": 0.14})
-	MK.add(win, MK.cyl(0.03, 0.03, 3.6, 12), MK.mat(0xd9a0b4), {"y": 1.15, "z": 0.16, "rz": PI / 2})
+	MK.add(win, MK.cyl(0.03, 0.03, 3.6, 12), MK.mat(0xc98a5e), {"y": 1.15, "z": 0.16, "rz": PI / 2})
 
 	# หัวใจบนผนัง (เต้นตุบๆ)
 	var hs := PackedVector2Array([Vector2(0, 0.25)])
@@ -44,18 +44,18 @@ func _ready() -> void:
 	MK.bezier2(hs, Vector2(0.55, 0.1), Vector2(0.55, 0.1), Vector2(0.55, 0.45), Vector2(0.25, 0.45))
 	MK.bezier2(hs, Vector2(0.25, 0.45), Vector2(0.1, 0.45), Vector2(0, 0.3), Vector2(0, 0.25))
 	hs.remove_at(hs.size() - 1)
-	var heart_mat := MK.mat(0xff4f86, 0.3, {"cull_mode": BaseMaterial3D.CULL_DISABLED})
+	var heart_mat := MK.mat(0xf26b1d, 0.3, {"cull_mode": BaseMaterial3D.CULL_DISABLED})
 	wall_heart = MK.add(self, MK.extrude(_dedupe(hs), 0.16), heart_mat, {"x": -2.3, "y": 2.9, "z": -3.88})
 
 	# พรมกลม
-	MK.add(self, MK.cyl(2.1, 2.1, 0.008, 64), MK.mat(0xff9fc2, 1.0), {"y": 0.004, "z": 0.4, "cast": false})
-	MK.add(self, MK.cyl(1.7, 1.7, 0.009, 64), MK.mat(0xffd0e1, 1.0), {"y": 0.0045, "z": 0.4, "cast": false})
+	MK.add(self, MK.cyl(2.1, 2.1, 0.008, 64), MK.mat(0xffb27a, 1.0), {"y": 0.004, "z": 0.4, "cast": false})
+	MK.add(self, MK.cyl(1.7, 1.7, 0.009, 64), MK.mat(0xfff1e2, 1.0), {"y": 0.0045, "z": 0.4, "cast": false})
 
 	# เบาะนอน
 	var bed := MK.group(self, {"x": 3.6, "z": -2.7})
-	MK.add(bed, MK.cyl(1, 1.05, 0.14, 48), MK.mat(0xa77bff), {"y": 0.07})
-	MK.add(bed, MK.torus(0.88, 0.24, 20, 48), MK.mat(0xc3a1ff, 1.0, {"cull_mode": BaseMaterial3D.CULL_DISABLED}), {"y": 0.28, "rx": PI / 2})
-	MK.add(bed, MK.cyl(0.78, 0.78, 0.12, 48), MK.mat(0xf1e6ff, 1.0), {"y": 0.18})
+	MK.add(bed, MK.cyl(1, 1.05, 0.14, 48), MK.mat(0xe8742c), {"y": 0.07})
+	MK.add(bed, MK.torus(0.88, 0.24, 20, 48), MK.mat(0xffa560, 1.0, {"cull_mode": BaseMaterial3D.CULL_DISABLED}), {"y": 0.28, "rx": PI / 2})
+	MK.add(bed, MK.cyl(0.78, 0.78, 0.12, 48), MK.mat(0xfff6ec, 1.0), {"y": 0.18})
 
 	# ต้นไม้
 	var plant := MK.group(self, {"x": -4.2, "z": -3.2})

@@ -127,18 +127,18 @@ def wood():
 
 def wall():
     w = h = 256
-    im = Image.new('RGB', (w, h), hexrgb('#ffd5e2'))
+    im = Image.new('RGB', (w, h), hexrgb('#fff4e8'))
     d = ImageDraw.Draw(im)
     for y in range(4):
         for x in range(4):
             cx = (x * 64 + (32 if y % 2 else 0) + 32) % w
-            d.polygon(heart_poly(cx, y * 64 + 32, 7), fill=hexrgb('#ffb8cf'))
+            d.polygon(heart_poly(cx, y * 64 + 32, 7), fill=hexrgb('#ffd6b3'))
     im.save(os.path.join(TEX, 'wall.png'))
 
 
 def sky():
     w = h = 256
-    top, bot = np.array(hexrgb('#8fd0f5'), np.float32), np.array(hexrgb('#ffd9e6'), np.float32)
+    top, bot = np.array(hexrgb('#8fd0f5'), np.float32), np.array(hexrgb('#ffe7d1'), np.float32)
     t = np.linspace(0, 1, h)[:, None, None]
     arr = np.broadcast_to(top * (1 - t) + bot * t, (h, w, 3)).copy()
     layer = pil_layer(w, h, lambda d: [d.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255, 235))
@@ -337,6 +337,42 @@ def tone(f0, f1, dur, typ='sine', vol=0.2):
     return w * exp_env(len(t), vol, dur)
 
 
+def meow_one(seed, dur, base, bright):
+    """เมี้ยวแบบ formant: เสียงจากลำคอ (ฮาร์มอนิก) ผ่านช่องปากที่เปลี่ยนรูปจาก ม → เอ → อ → ว"""
+    rng = np.random.default_rng(seed)
+    t = t_(dur)
+    u = t / dur
+    # ระดับเสียง: ขึ้นตอน "เมี้ย" แล้วตกตอน "ว" + สั่นเล็กน้อย
+    f0 = base * np.interp(u, [0, 0.12, 0.45, 1.0], [0.78, 1.12, 1.22, 0.8])
+    f0 *= 1 + 0.015 * np.sin(2 * math.pi * 5.5 * t) + 0.006 * np.cumsum(rng.normal(0, 1, len(t))) / np.sqrt(len(t))
+    ph = np.cumsum(2 * math.pi * f0 / SR)
+    # ช่องปาก (formant): ปิด (ม) → อี/เอ → อ → อู (ว)
+    F = [np.interp(u, [0, 0.12, 0.45, 0.8, 1], [380, 750, 980, 680, 450]),
+         np.interp(u, [0, 0.12, 0.45, 0.8, 1], [1300, 2200 * bright, 1750, 1150, 900]),
+         np.full(len(t), 3100.0)]
+    B = [130.0, 190.0, 320.0]
+    A = [1.0, 0.7, 0.25]
+    x = np.zeros(len(t))
+    for k in range(1, 40):
+        fk = k * f0
+        amp = np.zeros(len(t))
+        for Fi, Bi, Ai in zip(F, B, A):
+            amp += Ai / (1 + ((fk - Fi) / Bi) ** 2)
+        amp *= (fk < 9000) / k ** 0.6
+        x += amp * np.sin(k * ph)
+    # ลมหายใจปน + เสียงขึ้นจมูกตอนต้น
+    breath = biquad(rng.uniform(-1, 1, len(t)), 'bp', 2400, 0.8) * 0.06
+    nasal = np.interp(u, [0, 0.1, 0.16, 1], [0.45, 0.45, 1, 1])
+    env = np.interp(u, [0, 0.05, 0.15, 0.7, 1], [0, 0.55, 1, 0.85, 0])
+    y = (x * nasal + breath) * env
+    return y / np.max(np.abs(y)) * 0.8
+
+
+def meows():
+    for i, (dur, base, bright) in enumerate([(0.72, 620, 1.0), (0.58, 700, 1.1), (0.85, 560, 0.92)]):
+        save_wav(f'meow_{i}.wav', meow_one(10 + i, dur, base, bright))
+
+
 def sounds():
     for i in range(4):   # ชามเซรามิก
         n = int(SR * 0.1)
@@ -346,15 +382,7 @@ def sounds():
         save_wav(f'tick_kib_{i}.wav', noise_hit(rand(2200, 3200), 5, 0.5, 0.025) * 2.2)
         save_wav(f'tick_floor_{i}.wav', noise_hit(rand(1200, 1800), 3, 0.55, 0.035) * 2.2)
     save_wav('crunch.wav', mix(*[(i * 0.045 + rand(0, 0.02), noise_hit(rand(1100, 2200), 1.2, 0.35, 0.045)) for i in range(3)]) * 2.5)
-    # เมี้ยว: sawtooth ผ่าน bandpass ที่กวาดความถี่
-    t = t_(0.6)
-    base = 520
-    f = np.interp(t, [0, 0.15, 0.5, 0.6], [base, base * 1.5, base * 0.85, base * 0.85])
-    ph = np.cumsum(2 * math.pi * f / SR)
-    saw = 2 * ((ph / (2 * math.pi)) % 1) - 1
-    fc = np.interp(t, [0, 0.16, 0.5, 0.6], [900, 2200, 800, 800])
-    g = np.interp(t, [0, 0.05, 0.3, 0.55, 0.6], [0, 0.25, 0.25, 0.001, 0])
-    save_wav('meow.wav', biquad(saw, 'bp', fc, 3) * g * 6)
+    meows()
     # ครืดด (purr)
     t = t_(2.0)
     x = biquad(np.random.uniform(-1, 1, len(t)), 'lp', 220, 0.7)

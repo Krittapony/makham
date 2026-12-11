@@ -26,19 +26,15 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=6
 
-[input_devices]
-
-pointing/emulate_mouse_from_touch=true
-
 [internationalization]
 
 locale/include_text_server_data=true
 
 [physics]
 
-3d/physics_engine="Jolt Physics"
 common/physics_ticks_per_second=120
 common/max_physics_steps_per_frame=12
+3d/physics_engine="Jolt Physics"
 3d/default_gravity=35.0
 3d/default_linear_damp=0.0
 3d/default_angular_damp=0.0
@@ -48,6 +44,5 @@ common/max_physics_steps_per_frame=12
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
-anti_aliasing/quality/msaa_3d=2
 lights_and_shadows/directional_shadow/size=2048
-lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
+anti_aliasing/quality/msaa_3d=2

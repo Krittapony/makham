@@ -27,6 +27,7 @@ var _ear_t := 0.0
 var _ear_idx := 0
 var _next_ear := 3.0
 var excite := 0.0
+var impatience := 0.0          # 0..1 ยิ่งรอนาน หูยิ่งลู่ หางยิ่งฟาด ตายิ่งหรี่ (แทนแถบ "รอได้อีก")
 
 # ---- ชิ้นส่วน
 var rig: Node3D
@@ -41,6 +42,21 @@ var tail_segs: Array[Node3D] = []
 var collar: Node3D
 var bow: Node3D
 var crown: Node3D
+
+# ---- ร่างจากโมเดล Blender (null = มะขามแบบเดิมที่สร้างจากรูปทรง)
+var cat_name := "มะขาม"
+var skin: Node3D
+var _skel: Skeleton3D
+var _bones := {}                 # ชื่อกระดูก -> [index, rest rotation, rest global basis]
+
+# ---- ตอนไม่ได้เป็นตัวที่กิน: เดินเล่นในห้อง
+const SPOTS := [Vector3(3.6, 0, -2.6), Vector3(1.5, 0, -3.0), Vector3(-3.5, 0, -2.6), Vector3(-2.2, 0, -3.0),
+	Vector3(-3.6, 0, 0.6), Vector3(3.8, 0, 1.8), Vector3(-3.0, 0, 2.4), Vector3(-1.2, 0, -2.4)]
+var roaming := false
+var others: Array = []           # แมวตัวอื่น (ไม่ไปจุดเดียวกัน)
+var spot := -1
+var _route: Array[Vector3] = []
+var _rest := 0.0
 
 # ---- ฟิสิกส์ (ตัว + หัว ให้เม็ดอาหารเด้งออก)
 var body_phys: AnimatableBody3D
@@ -159,7 +175,7 @@ func _build_cosmetics() -> void:
 	MK.add(collar, MK.sphere(0.065, 20, 16), MK.mat(0xffcc33, 0.2, {"metallic": 0.9, "clearcoat_enabled": true}), {"y": -0.05, "z": 0.29})
 	MK.add(collar, MK.torus(0.03, 0.008, 6, 16), MK.mat(0x6b4a10), {"y": -0.05, "z": 0.355, "cast": false})
 	bow = MK.group(ears[1], {"x": 0.02, "y": 0.05, "z": 0.05})
-	var bow_m := MK.mat(0xff5c9a, 0.45)
+	var bow_m := MK.mat(0xf26b1d, 0.45)
 	for s in [-1, 1]:
 		MK.add(bow, MK.sphere(0.06, 16, 12), bow_m, {"x": s * 0.06, "sx": 1.2, "sy": 0.75, "sz": 0.45, "rz": s * 0.3})
 	MK.add(bow, MK.sphere(0.03, 12, 10), bow_m)
@@ -206,6 +222,119 @@ func _build_physics() -> void:
 	_head_shape.shape = hs
 	head_phys.add_child(_head_shape)
 	add_child(head_phys)
+
+
+## เปลี่ยนร่างเป็นโมเดล .glb (ซ่อนชิ้นส่วนของมะขาม แต่ใช้โครง/ท่าทางเดิมทั้งหมด)
+func set_skin(glb: String, nm: String) -> void:
+	cat_name = nm
+	for g in rig.find_children("*", "GeometryInstance3D", true, false):
+		(g as GeometryInstance3D).visible = false
+	skin = (load(glb) as PackedScene).instantiate()
+	rig.add_child(skin)
+	for mi in skin.find_children("*", "MeshInstance3D", true, false):
+		_fix_colors(mi)
+		var m := (mi as MeshInstance3D).get_active_material(0)
+		if m is BaseMaterial3D:
+			m = m.duplicate()
+			m.vertex_color_use_as_albedo = true
+			m.albedo_color = Color.WHITE
+			m.roughness = 0.85
+			m.rim_enabled = true
+			m.rim = 0.25
+			(mi as MeshInstance3D).material_override = m
+	var ap := skin.find_children("*", "AnimationPlayer", true, false)
+	if not ap.is_empty():
+		(ap[0] as AnimationPlayer).stop()      # ขยับกระดูกเองจากสถานะเดียวกับมะขาม
+	_skel = skin.find_children("*", "Skeleton3D", true, false)[0]
+	for i in _skel.get_bone_count():
+		_bones[_skel.get_bone_name(i)] = [i, _skel.get_bone_rest(i).basis.get_rotation_quaternion(), _skel.get_bone_global_rest(i).basis.orthonormalized()]
+
+
+## สีใน glb เป็นค่า linear แต่ renderer แบบ Compatibility ใช้ตรงๆ เหมือน sRGB (ส้มเป็นแดง เทาเป็นดำ) แปลงครั้งเดียวตอนโหลด
+static func _fix_colors(mi: MeshInstance3D) -> void:
+	var src := mi.mesh as ArrayMesh
+	var dst := ArrayMesh.new()
+	for i in src.get_surface_count():
+		var arr := src.surface_get_arrays(i)
+		var cols: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+		for j in cols.size():
+			cols[j] = cols[j].linear_to_srgb()
+		arr[Mesh.ARRAY_COLOR] = cols
+		dst.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		dst.surface_set_material(i, src.surface_get_material(i))
+	mi.mesh = dst
+
+
+## หมุนกระดูกรอบแกนของตัวแมว (x = ก้ม/เงย/เหวี่ยงขา, y = หันซ้ายขวา, z = เอียง) ทับท่ายืนปกติ
+func _bone(n: String, rx: float, ry := 0.0, rz := 0.0) -> void:
+	var b: Array = _bones.get(n, [])
+	if b.is_empty():
+		return
+	var inv: Basis = b[2].inverse()
+	var q := Quaternion(inv * Vector3.RIGHT, rx) * Quaternion(inv * Vector3.UP, ry) * Quaternion(inv * Vector3.BACK, rz)
+	_skel.set_bone_pose_rotation(b[0], b[1] * q)
+
+
+func _pose_skin(t: float) -> void:
+	var names := ["leg.FL", "leg.FR", "leg.BL", "leg.BR"]
+	for i in 4:
+		_bone(names[i], legs[i].rotation.x, 0.0, legs[i].rotation.z)
+	_bone("neck", (neck.rotation.x) * 0.55, neck.rotation.y * 0.6)
+	_bone("head", (neck.rotation.x) * 0.45 + (0.95 - neck.position.y) * 0.6, neck.rotation.y * 0.4, head.rotation.z)
+	_bone("ear.L", ears[0].rotation.x + 0.15)
+	_bone("ear.R", ears[1].rotation.x + 0.15)
+	var lift := tail_root.rotation.x + 1.2
+	for i in 6:
+		var seg: Node3D = tail_segs[mini(i + 2, tail_segs.size() - 1)]
+		_bone("tail.%d" % (i + 1), -lift * 0.25, seg.rotation.z * 1.4)
+	var br := 1.0 + sin(t * 2.6) * 0.012
+	skin.scale = Vector3(1.0, br, 1.0)
+
+
+# ------------------------------------------------------------------ เดินเล่น (ตอนไม่ได้เป็นตัวที่กิน)
+func set_roaming(on: bool) -> void:
+	roaming = on
+	_route.clear()
+	cancel_walk()
+	eating = false
+	excite = 0.0
+	impatience = 0.0
+	_rest = randf_range(0.5, 3.0) if on else 0.0
+
+
+func roam(dt: float, bowl: Vector3) -> void:
+	if target != null or petting:
+		return
+	if not _route.is_empty():
+		var p: Vector3 = _route.pop_front()
+		walk_to(p.x, p.z, 0.1 if _route.is_empty() else 0.3)
+		return
+	_rest -= dt
+	if _rest > 0.0:
+		return
+	_rest = randf_range(5.0, 12.0)
+	var taken := others.map(func(o): return o.spot)
+	var free := range(SPOTS.size()).filter(func(k): return k != spot and not taken.has(k))
+	if free.is_empty():
+		return
+	spot = free.pick_random()
+	var goal: Vector3 = SPOTS[spot] + Vector3(randf_range(-0.3, 0.3), 0, randf_range(-0.2, 0.2))
+	if _near_line(position, goal, bowl, 2.0):       # อ้อมหลังห้อง ไม่เดินผ่านชาม
+		var sa := signf(position.x) if absf(position.x) > 0.01 else 1.0
+		var sb := signf(goal.x) if absf(goal.x) > 0.01 else sa
+		_route.append(Vector3(sa * 3.4, 0, -2.3))
+		if sa != sb:
+			_route.append(Vector3(sb * 3.4, 0, -2.3))
+	_route.append(goal)
+
+
+static func _near_line(a: Vector3, b: Vector3, c: Vector3, r: float) -> bool:
+	var ab := Vector2(b.x - a.x, b.z - a.z)
+	var l2 := ab.length_squared()
+	if l2 < 1e-4:
+		return false
+	var tt := clampf(Vector2(c.x - a.x, c.z - a.z).dot(ab) / l2, 0.0, 1.0)
+	return (Vector2(a.x, a.z) + ab * tt).distance_to(Vector2(c.x, c.z)) < r
 
 
 func set_head_collider(on: bool) -> void:
@@ -342,6 +471,7 @@ func animate(dt: float, t: float) -> void:
 		open = 0.22
 	if flat_ears > 0.0:
 		open = 0.15
+	open = minf(open, 1.0 - 0.4 * impatience * (1.0 - e))
 	for eg in eyes:
 		eg.scale.y = damp(eg.scale.y, open, 25.0, dt)
 
@@ -356,14 +486,18 @@ func animate(dt: float, t: float) -> void:
 		flat_ears -= dt
 	for i in 2:
 		var tw := sin(_ear_t * 40.0) * 0.35 if (_ear_t > 0.0 and i == _ear_idx) else 0.0
-		ears[i].rotation.x = damp(ears[i].rotation.x, -0.15 + tw - (0.9 if flat_ears > 0.0 else 0.0), 20.0, dt)
+		var ear_down := 0.9 if flat_ears > 0.0 else 0.65 * impatience
+		ears[i].rotation.x = damp(ears[i].rotation.x, -0.15 + tw - ear_down, 20.0, dt)
 
-	var wag_speed := 7.0 if petting else (5.0 if amt > 0.3 else 2.2 + excite * 4.0)
-	var wag_amp := 0.18 if petting else 0.1 + excite * 0.06
+	# ใจร้อน = หางฟาดเร็วและกว้าง
+	var wag_speed := 7.0 if petting else (5.0 if amt > 0.3 else 2.2 + excite * 4.0 + impatience * 7.0)
+	var wag_amp := 0.18 if petting else 0.1 + excite * 0.06 + impatience * 0.22
 	tail_root.rotation.x = damp(tail_root.rotation.x, -1.2 + 0.45 * maxf(amt, excite), 4.0, dt)
 	for i in tail_segs.size():
 		tail_segs[i].rotation.x = 0.13 - 0.06 * amt
 		tail_segs[i].rotation.z = sin(t * wag_speed - i * 0.45) * wag_amp
+	if skin:
+		_pose_skin(t)
 
 
 ## ตรวจว่ารังสีจากจอ (origin, dir) โดนตัวมะขามไหม (กล่องล่องหน 1.1×1.5×1.9)

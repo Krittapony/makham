@@ -109,7 +109,7 @@ static func make_scoop(parent: Node3D, kib_mesh: Mesh) -> Scoop:
 	var s := Scoop.new()
 	s.node = MK.group(parent)
 	s.tilt = MK.group(s.node)
-	var m := MK.mat(0xff7eab, 0.35, {"clearcoat_enabled": true, "clearcoat": 0.8, "cull_mode": BaseMaterial3D.CULL_DISABLED})
+	var m := MK.mat(0xff8a3d, 0.35, {"clearcoat_enabled": true, "clearcoat": 0.8, "cull_mode": BaseMaterial3D.CULL_DISABLED})
 	var prof := PackedVector2Array()
 	for i in 17:
 		var a := i / 16.0 * PI / 2
@@ -126,9 +126,9 @@ static func make_scoop(parent: Node3D, kib_mesh: Mesh) -> Scoop:
 			"rx": randf_range(-0.4, 0.4), "rz": randf_range(-0.4, 0.4), "cast": false})
 	var unshaded := {"shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED, "transparency": BaseMaterial3D.TRANSPARENCY_ALPHA,
 		"cull_mode": BaseMaterial3D.CULL_DISABLED}
-	var rm := MK.mat(Color(1, 0.435, 0.596, 0.8), 1.0, unshaded)
+	var rm := MK.mat(Color(0.949, 0.42, 0.114, 0.8), 1.0, unshaded)
 	s.ring = MK.add(parent, MK.ring(0.09, 0.13, 40), rm, {"rx": -PI / 2, "cast": false})
-	s._line_mat = MK.mat(Color(1, 0.435, 0.596, 0.7), 1.0, unshaded)
+	s._line_mat = MK.mat(Color(0.949, 0.42, 0.114, 0.7), 1.0, unshaded)
 	s.line = MeshInstance3D.new()
 	s.line.mesh = s._im
 	s.line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -155,3 +155,91 @@ static func make_mouse(parent: Node3D, kib_mesh: Mesh) -> Array:
 	MK.add(mouse, MK.tube(tail, 0.009, 6), pink)
 	var held := MK.add(mouse, kib_mesh, MK.mat(0x7a4a24, 0.6), {"y": 0.1, "z": 0.275, "cast": false})
 	return [mouse, held]
+
+
+# ------------------------------------------------------------------ วงรอบชาม (แทนแถบนับเม็ดบน HUD)
+## วงรอบขอบชาม (ลอยเท่าขอบ ไม่โดนชามบัง): เต็มวง = ได้จำนวนที่มะขามขอพอดี, เกินแล้วมีวงแดงซ้อนด้านนอก
+## ตัวเลขใหญ่ตั้งบนพื้นข้างชาม
+class Gauge:
+	var node: MeshInstance3D
+	var label: Label3D
+	var shown := 0.0
+	var _im := ImmediateMesh.new()
+
+	func set_visible(v: bool) -> void:
+		node.visible = v
+		label.visible = v
+
+	func _arc(c: Vector3, r_in: float, r_out: float, a0: float, a1: float, col: Color, y: float) -> void:
+		var n := maxi(2, int(ceil((a1 - a0) / TAU * 96.0)))
+		for i in n:
+			var p := a0 + (a1 - a0) * i / n
+			var q := a0 + (a1 - a0) * (i + 1) / n
+			var dp := Vector3(sin(p), 0, -cos(p))
+			var dq := Vector3(sin(q), 0, -cos(q))
+			var v := [c + dp * r_in, c + dp * r_out, c + dq * r_out, c + dq * r_in]
+			for k in [0, 1, 2, 0, 2, 3]:
+				_im.surface_set_color(col)
+				_im.surface_add_vertex(v[k] + Vector3(0, y, 0))
+
+	## f = เม็ดในชาม / เป้าหมาย
+	func update(c: Vector3, r: float, f: float, col: Color, ink: Color, dt: float) -> void:
+		shown += (f - shown) * (1.0 - exp(-10.0 * dt))
+		var ri := r + 0.09
+		var ro := r + 0.17
+		_im.clear_surfaces()
+		_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+		_arc(c, ri - 0.012, ro + 0.012, 0.0, TAU, Color(ink, 0.22), 0.012)
+		var fill := clampf(shown, 0.0, 1.0)
+		if fill > 0.002:
+			_arc(c, ri, ro, 0.0, fill * TAU, col, 0.014)
+		if shown > 1.0:
+			_arc(c, ro + 0.03, ro + 0.08, 0.0, clampf(shown - 1.0, 0.0, 1.0) * TAU, col, 0.014)
+		# ขีดเป้าหมายที่จุดเริ่ม/จบวง
+		_arc(c, ri - 0.03, ro + 0.03, -0.02, 0.02, ink, 0.016)
+		_im.surface_end()
+
+
+static func make_gauge(parent: Node3D, font: Font) -> Gauge:
+	var g := Gauge.new()
+	g.node = MeshInstance3D.new()
+	g.node.mesh = g._im
+	g.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	g.node.material_override = MK.mat(0xffffff, 1.0, {"shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED,
+		"vertex_color_use_as_albedo": true, "vertex_color_is_srgb": true, "transparency": BaseMaterial3D.TRANSPARENCY_ALPHA, "cull_mode": BaseMaterial3D.CULL_DISABLED})
+	parent.add_child(g.node)
+	g.label = Label3D.new()
+	g.label.font = font
+	g.label.font_size = 120
+	g.label.outline_size = 28
+	g.label.outline_modulate = Color.WHITE
+	g.label.pixel_size = 0.0032
+	g.label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	g.label.rotation.x = -1.0      # เอนไปข้างหลัง เหมือนป้ายตั้งบนพื้น
+	parent.add_child(g.label)
+	g.set_visible(false)
+	return g
+
+
+# ------------------------------------------------------------------ ฝุ่นลม (แทนป้าย "ลมพัด...")
+static func make_wind_dust(parent: Node3D) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.amount = 70
+	p.lifetime = 1.4
+	p.local_coords = false
+	p.emitting = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(0.1, 0.55, 1.0)
+	p.direction = Vector3(1, 0, 0)
+	p.spread = 3.0
+	p.gravity = Vector3.ZERO
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.4
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.26, 0.014, 0.014)
+	p.mesh = bm
+	p.material_override = MK.mat(0xffffff, 1.0, {"shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED,
+		"transparency": BaseMaterial3D.TRANSPARENCY_ALPHA, "albedo_color": Color(0.23, 0.14, 0.09, 0.3)})
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(p)
+	return p

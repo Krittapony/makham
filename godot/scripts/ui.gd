@@ -12,10 +12,15 @@ signal shop_tab(tab: String)
 signal letter_closed
 signal level_pressed(i: int)
 
-const INK := Color("6b3f4f")
-const PINK := Color("ff86ab")
-const PINK_SOFT := Color("ffe3ec")
-const GLASS := Color(1, 1, 1, 0.74)
+## ธีมส้ม-ขาว แบบสติกเกอร์: การ์ดขาวทึบ ขอบสีโกโก้ เงาแข็งไม่เบลอ
+const INK := Color("3a2418")        # ตัวหนังสือ + ขอบ + เงา
+const ORANGE := Color("f26b1d")     # สีหลัก (ปุ่มสำคัญ)
+const ORANGE_DK := Color("b84a0c")  # ส้มเข้ม (ตัวเลขคะแนน)
+const PEACH := Color("ffe3cc")      # ปุ่มรอง / แท็บที่ไม่ได้เลือก
+const CREAM := Color("fff8f0")      # พื้นแถวในร้าน
+const GOOD := Color("2f9e57")
+const OVER := Color("e5484d")
+const UNDER := Color("f2a33a")
 
 var font: Font
 var font_bold: Font
@@ -26,25 +31,14 @@ var bottom: VBoxContainer
 var intro: Control
 var _intro_box: VBoxContainer
 var _intro_scroll: ScrollContainer
-var _fish_big: Label
 var _levels: GridContainer
 var _start: Button
 
 var _lvl: Label
-var _wind: Label
 var _coins: Label
 var _sound: Button
-var _cnt: Label
-var _tgt: Label
-var _meter: Control
-var _zone: ColorRect
-var _fill: Panel
-var _fill_box: StyleBoxFlat
-var _spill: Label
-var _fish: Label
-var _pat_box: StyleBoxFlat
-var _pat: Panel
 var _combo: Label
+var _hint: PanelContainer
 var serve: Button
 
 var _banner: PanelContainer
@@ -114,15 +108,24 @@ func _make_theme() -> Theme:
 	for st in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
 		t.set_color(st, "Button", INK)
 	t.set_color("font_disabled_color", "Button", Color(INK, 0.45))
-	var b := _box(PINK_SOFT, 18)
-	b.content_margin_left = 18
-	b.content_margin_right = 18
-	b.content_margin_top = 10
-	b.content_margin_bottom = 10
+	var b := _pad(_card(PEACH, 14), 18, 10)
 	for st in ["normal", "hover", "pressed", "disabled"]:
 		t.set_stylebox(st, "Button", b)
 	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
-	t.set_stylebox("panel", "PanelContainer", _glass(22))
+	t.set_stylebox("panel", "PanelContainer", _panel(18))
+	# สกรอลบาร์บางๆ สีส้ม แทนแท่งเทาของ Godot
+	var grab := _box(Color(ORANGE, 0.7), 4)
+	grab.content_margin_left = 3
+	grab.content_margin_right = 3
+	var grab_hi := grab.duplicate() as StyleBoxFlat
+	grab_hi.bg_color = ORANGE
+	var track := _box(Color(INK, 0.06), 4)
+	track.content_margin_left = 3
+	track.content_margin_right = 3
+	t.set_stylebox("scroll", "VScrollBar", track)
+	t.set_stylebox("grabber", "VScrollBar", grab)
+	t.set_stylebox("grabber_highlight", "VScrollBar", grab_hi)
+	t.set_stylebox("grabber_pressed", "VScrollBar", grab_hi)
 	return t
 
 
@@ -134,18 +137,20 @@ static func _box(c: Color, r: int) -> StyleBoxFlat:
 	return s
 
 
-static func _glass(r: int) -> StyleBoxFlat:
-	var s := _box(GLASS, r)
-	s.border_color = Color(1, 1, 1, 0.85)
-	s.set_border_width_all(1)
-	s.shadow_color = Color(214 / 255.0, 120 / 255.0, 150 / 255.0, 0.18)
-	s.shadow_size = 14
-	s.shadow_offset = Vector2(0, 6)
-	s.content_margin_left = 14
-	s.content_margin_right = 14
-	s.content_margin_top = 9
-	s.content_margin_bottom = 10
+## กล่องแบบสติกเกอร์: ขอบโกโก้ + เงาทึบเลื่อนลงล่าง (lift = ความสูงเงา)
+static func _card(bg: Color, r: int, border := 2, lift := 4) -> StyleBoxFlat:
+	var s := _box(bg, r)
+	s.border_color = INK
+	s.set_border_width_all(border)
+	if lift > 0:
+		s.shadow_color = INK
+		s.shadow_size = 1
+		s.shadow_offset = Vector2(0, lift)
 	return s
+
+
+static func _panel(r: int) -> StyleBoxFlat:
+	return _pad(_card(Color.WHITE, r), 14, 10)
 
 
 func _full(parent: Control, filter := Control.MOUSE_FILTER_IGNORE) -> Control:
@@ -168,33 +173,86 @@ func _label(parent: Node, text := "", size := 16, color := INK, bold := false) -
 	return l
 
 
-func _button(parent: Node, text: String, size := 15, bg := PINK_SOFT, fg := INK, pad := Vector2(18, 10), radius := 18) -> Button:
+## รูปวาดเอง (แทนอีโมจิ): star / coin / dot
+class Icon:
+	extends Control
+	var kind := "star"
+	var fill := Color.WHITE
+	var line := Color.BLACK
+
+	func _init(k: String, px: float, f: Color, l: Color) -> void:
+		kind = k
+		fill = f
+		line = l
+		custom_minimum_size = Vector2(px, px)
+		size = custom_minimum_size
+		pivot_offset = size / 2
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c := size / 2
+		var r := minf(size.x, size.y) / 2.0 - 1.0
+		match kind:
+			"star":
+				var pts := PackedVector2Array()
+				for i in 10:
+					var a := -PI / 2 + i * PI / 5
+					pts.append(c + Vector2(cos(a), sin(a)) * (r if i % 2 == 0 else r * 0.48))
+				draw_colored_polygon(pts, fill)
+				pts.append(pts[0])
+				draw_polyline(pts, line, maxf(1.5, r * 0.12), true)
+			"coin":
+				draw_circle(c, r, line)
+				draw_circle(c, r * 0.8, fill)
+				draw_arc(c, r * 0.45, 0, TAU, 20, Color(line, 0.45), maxf(1.0, r * 0.15), true)
+			_:
+				draw_circle(c, r, fill)
+
+
+func _icon(parent: Node, kind: String, px: float, on := true) -> Icon:
+	var i := Icon.new(kind, px, ORANGE if on else Color(INK, 0.08), INK if on else Color(INK, 0.22))
+	if kind == "coin":
+		i.fill = Color("ffc14d")
+	i.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	parent.add_child(i)
+	return i
+
+
+func _button(parent: Node, text: String, size := 15, bg := PEACH, fg := INK, pad := Vector2(18, 10), radius := 14) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.add_theme_font_size_override("font_size", size)
 	for st in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
 		b.add_theme_color_override(st, fg)
-	var s := _box(bg, radius)
-	s.content_margin_left = pad.x
-	s.content_margin_right = pad.x
-	s.content_margin_top = pad.y
-	s.content_margin_bottom = pad.y
-	for st in ["normal", "hover", "pressed"]:
-		b.add_theme_stylebox_override(st, s)
-	var d := s.duplicate() as StyleBoxFlat
-	d.bg_color = Color(bg, bg.a * 0.5)
-	b.add_theme_stylebox_override("disabled", d)
+	_set_button_bg(b, bg, pad, radius)
+	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	b.button_down.connect(func(): _press(b, true))
-	b.button_up.connect(func(): _press(b, false))
 	parent.add_child(b)
 	return b
 
 
-func _press(b: Control, down: bool) -> void:
-	b.pivot_offset = b.size / 2
-	var tw := b.create_tween()
-	tw.tween_property(b, "scale", Vector2.ONE * (0.95 if down else 1.0), 0.12)
+## ปุ่มกดแล้ว "จม" ลงไปบนเงา เหมือนกดสติกเกอร์
+func _set_button_bg(b: Button, bg: Color, pad := Vector2(18, 10), radius := 14) -> void:
+	var lift := 4
+	var s := _pad(_card(bg, radius, 2, lift), int(pad.x), int(pad.y))
+	var h := s.duplicate() as StyleBoxFlat
+	h.bg_color = bg.lightened(0.12)
+	var p := s.duplicate() as StyleBoxFlat
+	var sink := lift - 1
+	p.shadow_offset = Vector2(0, 1)
+	p.expand_margin_top = -sink
+	p.expand_margin_bottom = sink
+	p.content_margin_top += sink
+	p.content_margin_bottom -= sink
+	var d := s.duplicate() as StyleBoxFlat
+	d.bg_color = bg.lerp(Color.WHITE, 0.45)
+	d.border_color = Color(INK, 0.3)
+	d.shadow_color = Color(INK, 0.15)
+	b.add_theme_stylebox_override("normal", s)
+	b.add_theme_stylebox_override("hover", h)
+	b.add_theme_stylebox_override("pressed", p)
+	b.add_theme_stylebox_override("hover_pressed", p)
+	b.add_theme_stylebox_override("disabled", d)
 
 
 func _layout() -> void:
@@ -219,7 +277,7 @@ func _layout() -> void:
 # ------------------------------------------------------------------ intro / เลือกด่าน
 func _build_intro() -> void:
 	intro = ColorRect.new()
-	(intro as ColorRect).color = Color(1, 236 / 255.0, 242 / 255.0, 0.78)
+	(intro as ColorRect).color = Color(1, 0.972, 0.94, 0.88)
 	intro.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(intro)
 	_intro_scroll = ScrollContainer.new()
@@ -233,47 +291,11 @@ func _build_intro() -> void:
 	var pad := Control.new()
 	pad.custom_minimum_size.y = 12
 	_intro_box.add_child(pad)
-	_fish_big = _label(_intro_box, "🐟", 51)
-	_fish_big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_fish_big.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var tw := _fish_big.create_tween().set_loops()
-	tw.tween_property(_fish_big, "rotation", -0.14, 0.7).set_trans(Tween.TRANS_SINE)
-	tw.parallel().tween_property(_fish_big, "position:y", -10.0, 0.7).as_relative().set_trans(Tween.TRANS_SINE)
-	tw.tween_property(_fish_big, "rotation", 0.0, 0.7).set_trans(Tween.TRANS_SINE)
-	tw.parallel().tween_property(_fish_big, "position:y", 10.0, 0.7).as_relative().set_trans(Tween.TRANS_SINE)
-	_fish_big.resized.connect(func(): _fish_big.pivot_offset = _fish_big.size / 2)
-	var t := _label(_intro_box, "ป้อนข้าวมะขาม", 27, INK, true)
+	var t := _label(_intro_box, "ป้อนข้าวมะขาม", 34, INK, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var p := _label(_intro_box, "มะขามหิวแล้ว! เทอาหารเม็ดให้ได้พอดีกับที่มะขามขอ", 16)
-	p.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	p.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	p.custom_minimum_size.x = 300
-	p.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var how := PanelContainer.new()
-	how.add_theme_stylebox_override("panel", _pad(_glass(18), 18, 14))
-	how.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_intro_box.add_child(how)
-	var hv := VBoxContainer.new()
-	hv.add_theme_constant_override("separation", 2)
-	how.add_child(hv)
-	for line in ["👆 [b]กดค้าง[/b] = เท • ↔ [b]ลาก[/b] = เล็งชาม",
-			"🎯 พอดีเป๊ะ + ไม่หก = ⭐⭐⭐ ได้ 🪙 ไปอัปเกรด",
-			"🐟 ปลาทองได้โบนัส • 🤚 แตะมะขามให้รอได้นานขึ้น",
-			"🔥 เทลงกลางชามติดๆ กันได้คอมโบ",
-			"🐭 แตะไล่หนู • 🔴🌿 แตะเก็บของแปลก • 😼 มะขามชอบข่วน!"]:
-		var r := RichTextLabel.new()
-		r.bbcode_enabled = true
-		r.fit_content = true
-		r.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		r.scroll_active = false
-		r.text = line
-		r.custom_minimum_size.x = 320
-		r.add_theme_font_size_override("normal_font_size", 15)
-		r.add_theme_font_size_override("bold_font_size", 15)
-		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		r.add_theme_constant_override("line_separation", 8)
-		hv.add_child(r)
-	how.set_meta("rows", hv)
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 8
+	_intro_box.add_child(gap)
 	_levels = GridContainer.new()
 	_levels.columns = 5
 	_levels.add_theme_constant_override("h_separation", 6)
@@ -285,9 +307,9 @@ func _build_intro() -> void:
 	btns.add_theme_constant_override("h_separation", 10)
 	btns.add_theme_constant_override("v_separation", 10)
 	_intro_box.add_child(btns)
-	_start = _button(btns, "เริ่มเกม 🐾", 18, PINK, Color.WHITE, Vector2(34, 13))
+	_start = _button(btns, "เริ่มเกม", 19, ORANGE, Color.WHITE, Vector2(34, 12))
 	_start.pressed.connect(func(): start_pressed.emit())
-	var shop := _button(btns, "🛒 ร้านค้า", 16, Color.WHITE, INK, Vector2(22, 12))
+	var shop := _button(btns, "ร้านค้า", 16, Color.WHITE, INK, Vector2(22, 12))
 	shop.pressed.connect(func(): shop_pressed.emit())
 	var pad2 := Control.new()
 	pad2.custom_minimum_size.y = 12
@@ -309,7 +331,7 @@ func render_levels(entries: Array, start_text: String) -> void:
 	var w := minf(340.0, root.size.x * 0.9)
 	for i in entries.size():
 		var e: Dictionary = entries[i]
-		var b := _button(_levels, "", 14, Color.WHITE, INK, Vector2(0, 6), 12)
+		var b := _button(_levels, "", 14, Color.WHITE if e.locked or e.stars == 0 else PEACH, INK, Vector2(0, 6), 12)
 		b.custom_minimum_size = Vector2((w - 24) / 5.0, 44)
 		var v := VBoxContainer.new()
 		v.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -317,10 +339,16 @@ func render_levels(entries: Array, start_text: String) -> void:
 		v.add_theme_constant_override("separation", -2)
 		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(v)
-		var top := _label(v, "🔒" if e.locked else str(i + 1), 14)
+		var top := _label(v, str(i + 1), 15, INK, true)
 		top.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var st := _label(v, "" if e.locked else ("⭐".repeat(e.stars) if e.stars > 0 else "·"), 9)
-		st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var st := HBoxContainer.new()
+		st.alignment = BoxContainer.ALIGNMENT_CENTER
+		st.add_theme_constant_override("separation", 1)
+		st.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(st)
+		if not e.locked:
+			for k in 3:
+				_icon(st, "star", 11, k < e.stars)
 		b.disabled = e.locked
 		if e.locked:
 			b.modulate.a = 0.45
@@ -348,127 +376,46 @@ func _hide_intro_if_faded() -> void:
 
 # ------------------------------------------------------------------ HUD
 func _build_hud() -> void:
+	# HUD เหลือแถวเดียว: ด่าน + เหรียญ + เสียง
+	# จำนวนเม็ด/ความอดทน/ลม ย้ายไปอยู่ในฉาก (วงรอบชาม, ท่าทางมะขาม, ฝุ่นจากพัดลม)
 	hud = PanelContainer.new()
+	hud.add_theme_stylebox_override("panel", _pad(_card(Color.WHITE, 14, 2, 3), 14, 6))
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.visible = false
 	root.add_child(hud)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 4)
-	hud.add_child(v)
 	var r1 := HBoxContainer.new()
-	v.add_child(r1)
-	_lvl = _label(r1, "ด่าน 1", 12)
+	hud.add_child(r1)
+	_lvl = _label(r1, "ด่าน 1", 13, INK, true)
 	_lvl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lvl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lvl.clip_text = true
-	_wind = _label(r1, "", 12, Color("3fa0d8"), true)
-	_wind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_wind.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var cr := HBoxContainer.new()
-	cr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cr.alignment = BoxContainer.ALIGNMENT_END
+	cr.add_theme_constant_override("separation", 5)
 	r1.add_child(cr)
-	_label(cr, "🪙", 12)
-	_coins = _label(cr, "0", 12, INK, true)
+	_icon(cr, "coin", 15)
+	_coins = _label(cr, "0", 13, INK, true)
 	_sound = Button.new()
 	_sound.flat = true
-	_sound.text = "🔊"
-	_sound.add_theme_font_size_override("font_size", 17)
+	_sound.text = "เสียง เปิด"
+	_sound.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_sound.add_theme_font_size_override("font_size", 12)
+	_sound.add_theme_color_override("font_color", Color(INK, 0.6))
+	_sound.add_theme_color_override("font_hover_color", ORANGE)
 	for st in ["normal", "hover", "pressed", "focus"]:
 		_sound.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	_sound.pressed.connect(func(): sound_pressed.emit())
 	cr.add_child(_sound)
-	var cnt := HBoxContainer.new()
-	cnt.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_child(cnt)
-	_label(cnt, "🥣", 16).size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_cnt = _label(cnt, "0", 30, INK, true)
-	_tgt = _label(cnt, "/ 15 เม็ด", 16)
-	_tgt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_meter = Panel.new()
-	_meter.custom_minimum_size.y = 12
-	_meter.add_theme_stylebox_override("panel", _box(Color("fbe0e8"), 8))
-	_meter.clip_contents = true
-	_meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	v.add_child(_meter)
-	_zone = ColorRect.new()
-	_zone.color = Color(120 / 255.0, 200 / 255.0, 120 / 255.0, 0.3)
-	_meter.add_child(_zone)
-	for sx in [0, 1]:
-		var e := ColorRect.new()
-		e.color = Color("6cbf6c")
-		e.custom_minimum_size = Vector2(2, 0)
-		e.set_anchors_preset(Control.PRESET_LEFT_WIDE if sx == 0 else Control.PRESET_RIGHT_WIDE)
-		e.offset_left = 0 if sx == 0 else -2
-		e.offset_right = 2 if sx == 0 else 0
-		_zone.add_child(e)
-	_fill = Panel.new()
-	_fill_box = _box(Color("f6b26b"), 8)
-	_fill.add_theme_stylebox_override("panel", _fill_box)
-	_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_meter.add_child(_fill)
-	var r3 := HBoxContainer.new()
-	v.add_child(r3)
-	var sp := HBoxContainer.new()
-	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	r3.add_child(sp)
-	_label(sp, "💦 หก", 12)
-	_spill = _label(sp, "0", 12, INK, true)
-	var fh := HBoxContainer.new()
-	fh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fh.alignment = BoxContainer.ALIGNMENT_CENTER
-	r3.add_child(fh)
-	_label(fh, "🐟 ปลาทอง", 12)
-	_fish = _label(fh, "0", 12, INK, true)
-	var ph := HBoxContainer.new()
-	ph.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ph.alignment = BoxContainer.ALIGNMENT_END
-	r3.add_child(ph)
-	_label(ph, "😺 รอได้อีก", 12)
-	var mini := Panel.new()
-	mini.custom_minimum_size = Vector2(52, 7)
-	mini.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	mini.add_theme_stylebox_override("panel", _box(Color("fbe0e8"), 4))
-	mini.clip_contents = true
-	ph.add_child(mini)
-	_pat = Panel.new()
-	_pat_box = _box(Color("ff8fb1"), 4)
-	_pat.add_theme_stylebox_override("panel", _pat_box)
-	_pat.size = Vector2(52, 7)
-	mini.add_child(_pat)
 
 
-## d: {level, total, name, coins, in_bowl, target, spill, fish, patience}
+## d: {level, total, name, coins}
 func update_hud(d: Dictionary) -> void:
 	_lvl.text = "ด่าน %d/%d · %s" % [d.level + 1, d.total, d.name]
 	_coins.text = str(d.coins)
-	_cnt.text = " %d " % d.in_bowl
-	_tgt.text = "/ %d เม็ด" % d.target
-	_spill.text = " %d" % d.spill
-	_fish.text = " %d" % d.fish
-	var diff: int = d.in_bowl - d.target
-	var col := Color("5fbf6a") if absi(diff) <= 1 else (Color("ff6b6b") if diff > 1 else Color("f6a54b"))
-	_cnt.add_theme_color_override("font_color", col)
-	_fill_box.bg_color = col
-	var mw := _meter.size.x
-	var mx: float = d.target * 1.5
-	var fw := minf(1.0, d.in_bowl / mx) * mw
-	create_tween().tween_property(_fill, "size", Vector2(fw, 12), 0.15)
-	_fill.position = Vector2.ZERO
-	_zone.position = Vector2((d.target - 1) / mx * mw, 0)
-	_zone.size = Vector2(2.0 / mx * mw, 12)
-	var pw: float = clampf(d.patience, 0.0, 1.0) * 52.0
-	create_tween().tween_property(_pat, "size", Vector2(pw, 7), 0.3)
-	_pat_box.bg_color = Color("ff6b6b") if d.patience < 0.3 else Color("ff8fb1")
-
-
-func set_wind_tag(s: String) -> void:
-	if _wind.text != s:
-		_wind.text = s
 
 
 func set_sound_icon(on: bool) -> void:
-	_sound.text = "🔊" if on else "🔇"
+	_sound.text = "เสียง เปิด" if on else "เสียง ปิด"
 
 
 func set_coins(n: int) -> void:
@@ -482,23 +429,21 @@ func _build_bottom() -> void:
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.add_theme_constant_override("separation", 6)
 	root.add_child(bottom)
-	_combo = _label(bottom, "", 20, Color("ff7a2f"), true)
+	_combo = _label(bottom, "", 22, ORANGE, true)
 	_combo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_combo.add_theme_color_override("font_outline_color", Color.WHITE)
 	_combo.add_theme_constant_override("outline_size", 6)
 	_combo.custom_minimum_size.y = 32
 	_combo.modulate.a = 0.0
-	var hint := PanelContainer.new()
-	hint.add_theme_stylebox_override("panel", _pad(_glass(12), 10, 5))
-	hint.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bottom.add_child(hint)
-	_label(hint, "กดค้างเพื่อเท • ลากเพื่อเล็งชาม", 12)
-	serve = _button(bottom, "🍽 เสิร์ฟให้มะขาม", 17, Color("ff8aaf"), Color.WHITE, Vector2(13, 13))
-	var sb := serve.get_theme_stylebox("normal") as StyleBoxFlat
-	sb.shadow_color = Color(1, 110 / 255.0, 150 / 255.0, 0.4)
-	sb.shadow_size = 12
-	sb.shadow_offset = Vector2(0, 6)
+	# คำใบ้โผล่แค่ด่านแรก และหายทันทีที่เริ่มเท ที่เหลือให้วงเล็งในฉากบอกเอง
+	_hint = PanelContainer.new()
+	_hint.add_theme_stylebox_override("panel", _pad(_box(Color(INK, 0.82), 12), 12, 5))
+	_hint.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint.modulate.a = 0.0
+	bottom.add_child(_hint)
+	_label(_hint, "กดค้างเพื่อเท", 12, Color.WHITE)
+	serve = _button(bottom, "เสิร์ฟ", 18, ORANGE, Color.WHITE, Vector2(13, 12))
 	serve.disabled = true
 	serve.pressed.connect(func(): serve_pressed.emit())
 
@@ -509,14 +454,18 @@ func show_game_ui(v: bool) -> void:
 	_layout()
 
 
+func show_hint(v: bool) -> void:
+	create_tween().tween_property(_hint, "modulate:a", 1.0 if v else 0.0, 0.3)
+
+
 func set_serve_enabled(v: bool) -> void:
 	serve.disabled = not v
-	serve.modulate.a = 1.0 if v else 0.45
+	serve.modulate.a = 1.0
 
 
 func set_combo(n: int, m: int, bump: bool) -> void:
 	var show := n >= 3
-	_combo.text = "🔥 %d คอมโบ ×%d" % [n, m] if show else ""
+	_combo.text = "คอมโบ %d  ×%d" % [n, m] if show else ""
 	_combo.pivot_offset = _combo.size / 2
 	var tw := create_tween()
 	tw.tween_property(_combo, "modulate:a", 1.0 if show else 0.0, 0.2)
@@ -529,14 +478,14 @@ func set_combo(n: int, m: int, bump: bool) -> void:
 # ------------------------------------------------------------------ ป้าย + บับเบิลคำพูด
 func _build_banner() -> void:
 	_banner = PanelContainer.new()
-	_banner.add_theme_stylebox_override("panel", _pad(_glass(24), 26, 16))
+	_banner.add_theme_stylebox_override("panel", _pad(_card(Color.WHITE, 20, 3, 6), 28, 16))
 	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_banner.modulate.a = 0.0
 	root.add_child(_banner)
 	var v := VBoxContainer.new()
 	v.custom_minimum_size.x = 240
 	_banner.add_child(v)
-	_b_title = _label(v, "", 23, INK, true)
+	_b_title = _label(v, "", 24, ORANGE, true)
 	_b_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_b_sub = _label(v, "", 16)
 	_b_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -549,7 +498,8 @@ func banner(title: String, sub: String, ms := 1800) -> void:
 	var sz := _banner.get_combined_minimum_size()
 	_banner.size = sz
 	_banner.pivot_offset = sz / 2
-	_banner.position = Vector2(root.size.x / 2, root.size.y * 0.4) - sz / 2
+	_banner.position = Vector2(root.size.x / 2, root.size.y * 0.52) - sz / 2
+	_banner.move_to_front()
 	_banner_id += 1
 	var id := _banner_id
 	_banner.scale = Vector2.ONE * 0.8
@@ -566,7 +516,7 @@ func banner(title: String, sub: String, ms := 1800) -> void:
 
 func _build_bubble() -> void:
 	_bubble = PanelContainer.new()
-	_bubble.add_theme_stylebox_override("panel", _pad(_glass(14), 12, 6))
+	_bubble.add_theme_stylebox_override("panel", _pad(_card(Color.WHITE, 14, 2, 3), 12, 6))
 	_bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bubble.modulate.a = 0.0
 	root.add_child(_bubble)
@@ -593,10 +543,13 @@ func place_bubble(p: Vector2) -> void:
 
 
 # ------------------------------------------------------------------ ป๊อปอัป / คอนเฟตติ / PERFECT
-func burst(emoji: String, n: int, at: Vector2) -> void:
+## ประกายส้ม-ขาวลอยขึ้น (kind ไม่ใช้แล้ว เก็บไว้ให้โค้ดเดิมเรียกได้)
+func burst(_kind: String, n: int, at: Vector2) -> void:
 	for i in n:
-		var l := _label(_fx, emoji, 24)
-		l.position = at + Vector2(randf_range(-40, 40), randf_range(-10, 20)) - Vector2(12, 0)
+		var star := i % 2 == 0
+		var l := Icon.new("star" if star else "dot", randf_range(12, 20), ORANGE if star else Color("ffc14d"), INK)
+		_fx.add_child(l)
+		l.position = at + Vector2(randf_range(-40, 40), randf_range(-10, 20)) - l.size / 2
 		l.modulate.a = 0.0
 		l.scale = Vector2.ONE * 0.6
 		var dx := randf_range(-30, 30)
@@ -610,7 +563,7 @@ func burst(emoji: String, n: int, at: Vector2) -> void:
 		tw.tween_callback(l.queue_free)
 
 
-func pop_at(at: Vector2, text: String, color := Color("ff6f98"), size := 18) -> void:
+func pop_at(at: Vector2, text: String, color := ORANGE, size := 18) -> void:
 	var l := _label(_fx, text, size, color, true)
 	l.add_theme_color_override("font_outline_color", Color.WHITE)
 	l.add_theme_constant_override("outline_size", 6)
@@ -630,7 +583,7 @@ func pop_at(at: Vector2, text: String, color := Color("ff6f98"), size := 18) -> 
 
 
 func confetti(n := 70) -> void:
-	var cols := ["ff6f98", "ffd34d", "6fd3ff", "9be27a", "c49bff", "ff9a5c"]
+	var cols := ["f26b1d", "ffb36b", "ffffff", "ffd34d", "3a2418", "ff8a3d"]
 	var w := root.size.x
 	var h := root.size.y
 	for i in n:
@@ -650,7 +603,7 @@ func confetti(n := 70) -> void:
 
 
 func perfect() -> void:
-	var l := _label(_fx, "PERFECT! 💯", 51, Color("ff5c93"), true)
+	var l := _label(_fx, "PERFECT!", 51, ORANGE, true)
 	l.add_theme_color_override("font_outline_color", Color.WHITE)
 	l.add_theme_constant_override("outline_size", 10)
 	l.reset_size()
@@ -725,7 +678,7 @@ func add_scratch() -> void:
 	s.rotation = deg_to_rad(randf_range(-35, 35))
 	s.scale = Vector2.ONE * 0.6
 	s.modulate.a = 0.0
-	s.wiped.connect(func(): burst("✨", 1, s.position + s.size / 2))
+	s.wiped.connect(func(): burst("", 2, s.position + s.size / 2))
 	root.add_child(s)
 	s.move_to_front()
 	hud.move_to_front()
@@ -747,7 +700,7 @@ func clear_scratches() -> void:
 # ------------------------------------------------------------------ หน้าต่างลอย (ผลด่าน ร้านค้า จดหมาย)
 func _modal() -> Control:
 	var m := ColorRect.new()
-	m.color = Color(107 / 255.0, 63 / 255.0, 79 / 255.0, 0.4)
+	m.color = Color(INK, 0.45)
 	m.set_anchors_preset(Control.PRESET_FULL_RECT)
 	m.visible = false
 	root.add_child(m)
@@ -755,7 +708,7 @@ func _modal() -> Control:
 	cc.set_anchors_preset(Control.PRESET_FULL_RECT)
 	m.add_child(cc)
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", _pad(_box(Color.WHITE, 26), 22, 24))
+	card.add_theme_stylebox_override("panel", _pad(_card(Color.WHITE, 22, 3, 7), 22, 22))
 	cc.add_child(card)
 	m.set_meta("card", card)
 	var v := VBoxContainer.new()
@@ -767,6 +720,8 @@ func _modal() -> Control:
 
 func _open(m: Control) -> void:
 	m.visible = true
+	m.move_to_front()   # add_scratch ดัน HUD ขึ้นหน้า → หน้าต่างต้องอยู่บนสุดเสมอ
+	_fx.move_to_front()
 	_layout()
 	var card: Control = m.get_meta("card")
 	card.pivot_offset = card.get_combined_minimum_size() / 2
@@ -784,7 +739,7 @@ func _close(m: Control) -> void:
 func _build_result() -> void:
 	_result = _modal()
 	var v: VBoxContainer = _result.get_meta("box")
-	_r_title = _label(v, "", 24, INK, true)
+	_r_title = _label(v, "", 26, INK, true)
 	_r_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_r_stars = HBoxContainer.new()
 	_r_stars.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -804,7 +759,7 @@ func _build_result() -> void:
 	_r_stat.add_theme_constant_override("line_separation", 6)
 	_r_stat.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(_r_stat)
-	_r_pts = _label(v, "", 19, Color("ff6f98"), true)
+	_r_pts = _label(v, "", 19, ORANGE_DK, true)
 	_r_pts.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_r_pts.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var gap := Control.new()
@@ -824,11 +779,9 @@ func show_result(title: String, stars: int, say_text: String, stat_bbcode: Strin
 		c.queue_free()
 	if stars >= 0:
 		for i in 3:
-			var s := _label(_r_stars, "⭐", 42)
-			if i >= stars:
-				s.modulate = Color(1, 1, 1, 0.22)
+			var s := _icon(_r_stars, "star", 46, i < stars)
 			s.set_meta("i", i)
-	else:
+	elif extra != "":
 		_label(_r_stars, extra, 42)
 	_r_say.text = say_text
 	_r_say.visible = say_text != ""
@@ -840,7 +793,7 @@ func show_result(title: String, stars: int, say_text: String, stat_bbcode: Strin
 		c.queue_free()
 	for b in buttons:
 		var primary: bool = b[2]
-		var btn := _button(_r_btns, b[0], 15, PINK if primary else PINK_SOFT, Color.WHITE if primary else INK)
+		var btn := _button(_r_btns, b[0], 15, ORANGE if primary else Color.WHITE, Color.WHITE if primary else INK)
 		btn.pressed.connect(b[1])
 	if delay > 0.0:
 		await get_tree().create_timer(delay).timeout
@@ -848,7 +801,7 @@ func show_result(title: String, stars: int, say_text: String, stat_bbcode: Strin
 	for s in _r_stars.get_children():
 		if s.has_meta("i"):
 			var i: int = s.get_meta("i")
-			s.pivot_offset = Vector2(21, 28)
+			s.pivot_offset = s.size / 2
 			s.scale = Vector2.ZERO
 			s.rotation = deg_to_rad(-120)
 			var tw := s.create_tween()
@@ -865,18 +818,18 @@ func hide_result() -> void:
 func _build_letter() -> void:
 	_letter = _modal()
 	var v: VBoxContainer = _letter.get_meta("box")
-	var t := _label(v, "💌 จากมะขาม (และคนข้างๆ)", 22, INK, true)
+	var t := _label(v, "จากมะขาม", 22, INK, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_letter_text = _label(v, "", 16)
 	_letter_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_letter_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_letter_text.custom_minimum_size.y = 200
+	_letter_text.custom_minimum_size = Vector2(300, 110)
 	_letter_text.add_theme_constant_override("line_spacing", 8)
 	var h := HBoxContainer.new()
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(h)
-	var b := _button(h, "เมี้ยวว 💗", 15, PINK, Color.WHITE)
+	var b := _button(h, "เมี้ยว", 15, ORANGE, Color.WHITE)
 	b.pressed.connect(func():
 		_close(_letter)
 		letter_closed.emit())
@@ -897,20 +850,21 @@ func open_letter(text: String) -> void:
 func _build_shop() -> void:
 	_shop = _modal()
 	var v: VBoxContainer = _shop.get_meta("box")
-	var t := _label(v, "🛒 ร้านของมะขาม", 24, INK, true)
+	var t := _label(v, "ร้านของมะขาม", 24, INK, true)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var ch := HBoxContainer.new()
 	ch.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(ch)
-	_label(ch, "🪙 ", 18)
+	ch.add_theme_constant_override("separation", 6)
+	_icon(ch, "coin", 20)
 	_shop_coins = _label(ch, "0", 18, INK, true)
 	_label(ch, " เหรียญ", 18)
 	var tabs := HBoxContainer.new()
 	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
 	tabs.add_theme_constant_override("separation", 8)
 	v.add_child(tabs)
-	_tab_up = _button(tabs, "⚙ อัปเกรด", 14, PINK, Color.WHITE, Vector2(14, 7))
-	_tab_cos = _button(tabs, "🎀 แต่งตัว", 14, PINK_SOFT, INK, Vector2(14, 7))
+	_tab_up = _button(tabs, "อัปเกรด", 14, ORANGE, Color.WHITE, Vector2(14, 7))
+	_tab_cos = _button(tabs, "แต่งตัว", 14, PEACH, INK, Vector2(14, 7))
 	_tab_up.pressed.connect(func(): shop_tab.emit("up"))
 	_tab_cos.pressed.connect(func(): shop_tab.emit("cos"))
 	var sc := ScrollContainer.new()
@@ -924,7 +878,7 @@ func _build_shop() -> void:
 	var h := HBoxContainer.new()
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_child(h)
-	var done := _button(h, "เสร็จแล้ว", 15, PINK, Color.WHITE)
+	var done := _button(h, "เสร็จแล้ว", 15, ORANGE, Color.WHITE)
 	done.pressed.connect(func():
 		_close(_shop)
 		shop_closed.emit())
@@ -935,8 +889,7 @@ func open_shop() -> void:
 
 
 func _tab_style(b: Button, on: bool) -> void:
-	var s := (b.get_theme_stylebox("normal") as StyleBoxFlat)
-	s.bg_color = PINK if on else PINK_SOFT
+	_set_button_bg(b, ORANGE if on else PEACH, Vector2(14, 7))
 	for st in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]:
 		b.add_theme_color_override(st, Color.WHITE if on else INK)
 
@@ -951,15 +904,14 @@ func render_shop(coins: int, tab: String, entries: Array) -> void:
 		c.queue_free()
 	for e in entries:
 		var row := PanelContainer.new()
-		row.add_theme_stylebox_override("panel", _pad(_box(Color("fff4f8"), 16), 10, 9))
+		var rs := _pad(_box(CREAM, 14), 10, 9)
+		rs.border_color = Color(INK, 0.18)
+		rs.set_border_width_all(2)
+		row.add_theme_stylebox_override("panel", rs)
 		_shop_list.add_child(row)
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 10)
 		row.add_child(h)
-		var ic := _label(h, e.ic, 27)
-		ic.custom_minimum_size.x = 38
-		ic.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var tx := RichTextLabel.new()
 		tx.bbcode_enabled = true
 		tx.fit_content = true
@@ -970,12 +922,12 @@ func render_shop(coins: int, tab: String, entries: Array) -> void:
 		tx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tx.add_theme_font_size_override("normal_font_size", 12)
 		tx.add_theme_font_size_override("bold_font_size", 14)
-		tx.text = "[b]%s[/b] [font_size=11]%s[/font_size]\n%s" % [e.name, e.dots, e.desc]
+		tx.text = "[b]%s[/b]  [color=#f26b1d][font_size=11]%s[/font_size][/color]\n%s" % [e.name, e.dots, e.desc]
 		h.add_child(tx)
 		var worn: bool = e.get("worn", false)
-		var bg := Color("6cc47c") if worn else (Color("eddde3") if e.disabled else PINK)
-		var fg := Color("a58a95") if e.disabled and not worn else Color.WHITE
-		var b := _button(h, e.label, 12, bg, fg, Vector2(10, 8), 18)
+		var bg := GOOD if worn else (Color("efe4da") if e.disabled else ORANGE)
+		var fg := Color(INK, 0.45) if e.disabled and not worn else Color.WHITE
+		var b := _button(h, e.label, 12, bg, fg, Vector2(10, 7), 12)
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		b.disabled = e.disabled
 		var d := b.get_theme_stylebox("disabled") as StyleBoxFlat

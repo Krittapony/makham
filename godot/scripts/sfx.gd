@@ -10,7 +10,7 @@ var _last_click := 0.0
 
 
 func _ready() -> void:
-	for n in ["crunch", "meow", "purr", "squeak", "boing", "combo", "chime", "collect", "scratch",
+	for n in ["crunch", "meow_0", "meow_1", "meow_2", "purr", "squeak", "boing", "combo", "chime", "collect", "scratch",
 			"tick_bowl_0", "tick_bowl_1", "tick_bowl_2", "tick_bowl_3",
 			"tick_kib_0", "tick_kib_1", "tick_kib_2", "tick_floor_0", "tick_floor_1", "tick_floor_2"]:
 		_streams[n] = load("res://assets/sounds/%s.wav" % n)
@@ -56,8 +56,9 @@ func crunch() -> void:
 	play("crunch", randf_range(0.85, 1.2), 1.0)
 
 
+## เมี้ยวมี 3 แบบ สุ่มเล่นจะได้ไม่ซ้ำ
 func meow(pitch := 1.0) -> void:
-	play("meow", pitch * randf_range(0.92, 1.08), 1.0)
+	play("meow_%d" % randi_range(0, 2), pitch * randf_range(0.95, 1.05), 1.0)
 
 
 func purr() -> void:
