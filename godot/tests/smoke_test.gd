@@ -15,6 +15,15 @@ func _wait(s: float) -> void:
 	await create_timer(s).timeout
 
 
+## เล็งที่จุด p เหมือนเอาเมาส์ชี้ (อัปเดตทุกเฟรมเพราะกล้องขยับ)
+func _aim_for(p: Vector3, s: float) -> void:
+	var end := Time.get_ticks_msec() + int(s * 1000)
+	while Time.get_ticks_msec() < end:
+		main._ptr = main.camera.unproject_position(p)
+		main.set_aim(main._ptr)
+		await process_frame
+
+
 func _fail(msg: String) -> void:
 	printerr("SMOKE FAIL: " + msg)
 	quit(1)
@@ -32,10 +41,9 @@ func _run() -> void:
 	if main.state != "pour":
 		_fail("state after start = %s" % main.state)
 		return
-	main.aim = Vector3(0, 0.3, 0.5)
-	main.held = true
 	main._ptr_mouse = false
-	await _wait(1.5)
+	main.held = true
+	await _aim_for(Vector3(0, 0.3, 0.5), 1.5)
 	main.held = false
 	print("poured=", main.poured, " kibs=", main.food.kibs.size())
 	if main.poured == 0:
@@ -50,6 +58,9 @@ func _run() -> void:
 	print("state=", main.state, " final=", main.final, " coins=", main.save.coins)
 	if main.state != "result":
 		_fail("never reached result, state = %s" % main.state)
+		return
+	if main.final.in_bowl < 5:
+		_fail("kibble poured straight into the bowl should stay there, in_bowl = %d" % main.final.in_bowl)
 		return
 	main.scratch_screen()
 	await _wait(0.3)

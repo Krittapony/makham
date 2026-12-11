@@ -21,6 +21,15 @@ func _wait(s: float) -> void:
 	await create_timer(s).timeout
 
 
+## เล็งที่จุด p เหมือนเอาเมาส์ชี้ (อัปเดตทุกเฟรมเพราะกล้องขยับ)
+func _aim_for(p: Vector3, s: float) -> void:
+	var end := Time.get_ticks_msec() + int(s * 1000)
+	while Time.get_ticks_msec() < end:
+		main._ptr = main.camera.unproject_position(p)
+		main.set_aim(main._ptr)
+		await process_frame
+
+
 func _shot(name: String) -> void:
 	await process_frame
 	await process_frame
@@ -40,9 +49,8 @@ func _run() -> void:
 	await _wait(0.8)
 	await _shot("3_banner")
 	await _wait(2.0)
-	main.aim = Vector3(0.05, 0.3, 0.5)
 	main.held = true
-	await _wait(1.4)
+	await _aim_for(Vector3(0.05, 0.3, 0.5), 1.4)
 	await _shot("4_pouring")
 	main.held = false
 	await _wait(1.0)
@@ -57,7 +65,7 @@ func _run() -> void:
 	main.begin_game(5)
 	await _wait(3.5)
 	main.held = true
-	await _wait(1.0)
+	await _aim_for(Vector3(0.4, 0.3, 0.5), 1.0)
 	await _shot("6_wind")
 	main.held = false
 	main.scratch_screen()
